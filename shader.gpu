@@ -1,16 +1,25 @@
-
-
 // Vertex shader
 const vertexShaderSource = `
 attribute vec3 vertex;
+attribute vec3 normal;
+
+uniform mat4 ModelViewMatrix;
 uniform mat4 ModelViewProjectionMatrix;
+uniform mat4 NormalMatrix;
+
+// Interpolated along the triangle and passed to the fragment shader (view space)
+varying vec3 vPosition;
+varying vec3 vNormal;
 
 void main() {
-    gl_Position = ModelViewProjectionMatrix * vec4(vertex,1.0);
+    vPosition = (ModelViewMatrix * vec4(vertex, 1.0)).xyz;
+    vNormal   = (NormalMatrix * vec4(normal, 0.0)).xyz;
+
+    gl_Position = ModelViewProjectionMatrix * vec4(vertex, 1.0);
 }`;
 
 
-// Fragment shader
+// Fragment shader: Phong shading, the illumination is calculated for every pixel
 const fragmentShaderSource = `
 #ifdef GL_FRAGMENT_PRECISION_HIGH
    precision highp float;
@@ -19,6 +28,51 @@ const fragmentShaderSource = `
 #endif
 
 uniform vec4 color;
+uniform vec3 lightPosition;     // view space
+
+varying vec3 vPosition;
+varying vec3 vNormal;
+
+const float ambientIntensity  = 0.2;
+const float diffuseIntensity  = 0.8;
+const float specularIntensity = 0.6;
+const float shininess         = 40.0;
+
 void main() {
-    gl_FragColor = color;
+    // Interpolation changes the length of the normal, so normalize it again
+    vec3 N = normalize(vNormal);
+    vec3 L = normalize(lightPosition - vPosition);
+    vec3 V = vec3(0.0, 0.0, 1.0);   // direction towards the viewer (global viewer)
+    vec3 R = reflect(-L, N);
+
+    float NdotL = dot(N, L);
+
+    vec3 ambient  = ambientIntensity * color.rgb;
+    vec3 diffuse  = diffuseIntensity * max(NdotL, 0.0) * color.rgb;
+    vec3 specular = vec3(0.0);
+    if (NdotL > 0.0) {
+        specular = vec3(specularIntensity * pow(max(dot(R, V), 0.0), shininess));
+    }
+
+    gl_FragColor = vec4(ambient + diffuse + specular, color.a);
+}`;
+
+
+// Shaders of the light source marker: one point of a constant color
+const lightVertexShaderSource = `
+attribute vec3 vertex;
+uniform mat4 ProjectionMatrix;
+
+void main() {
+    gl_Position = ProjectionMatrix * vec4(vertex, 1.0);
+    gl_PointSize = 12.0;
+}`;
+
+const lightFragmentShaderSource = `
+precision mediump float;
+
+void main() {
+    // Cut a circle out of the square point
+    if (distance(gl_PointCoord, vec2(0.5)) > 0.5) discard;
+    gl_FragColor = vec4(1.0, 1.0, 1.0, 1.0);
 }`;

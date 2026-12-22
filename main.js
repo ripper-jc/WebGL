@@ -3,7 +3,13 @@
 let gl;                         // The webgl context.
 let surface;                    // A surface model
 let shProgram;                  // A shader program
+let lightProgram;               // A shader program that draws the light source marker
 let spaceball;                  // A SimpleRotator object that lets the user rotate the view by mouse.
+let lightAngle = 0;             // Current position of the light source on its orbit, radians
+
+const LIGHT_ORBIT_RADIUS = 3.8;
+const LIGHT_ORBIT_HEIGHT = 2.5; // Height of the orbit above the center of the surface
+const LIGHT_SPEED = 0.8;        // Radians per second
 
 
 // Constructor
@@ -14,10 +20,16 @@ function ShaderProgram(name, program) {
 
     // Location of the attribute variable in the shader program.
     this.iAttribVertex = -1;
+    this.iAttribNormal = -1;
     // Location of the uniform specifying a color for the primitive.
     this.iColor = -1;
-    // Location of the uniform matrix representing the combined transformation.
+    // Location of the uniform with the light source position.
+    this.iLightPosition = -1;
+    // Locations of the uniform matrices.
+    this.iModelViewMatrix = -1;
     this.iModelViewProjectionMatrix = -1;
+    this.iNormalMatrix = -1;
+    this.iProjectionMatrix = -1;
 
     this.Use = function() {
         gl.useProgram(this.prog);
@@ -25,38 +37,82 @@ function ShaderProgram(name, program) {
 }
 
 
-/* Draws a colored cube, along with a set of coordinate axes.
- * (Note that the use of the above drawPrimitive function is not an efficient
- * way to draw with WebGL.  Here, the geometry is so simple that it doesn't matter.)
- */
-function draw() { 
-    gl.clearColor(0,0,0,1);
-    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-    
-    /* Set the values of the projection transformation */
-    let projection = m4.perspective(Math.PI/8, 1, 8, 12); 
-    
-    /* Get the view matrix from the SimpleRotator object.*/
-    let modelView = spaceball.getViewMatrix();
-
-    let rotateToPointZero = m4.axisRotation([0.707,0.707,0], 0.7);
-    let translateToPointZero = m4.translation(0,0,-10);
-
-    let matAccum0 = m4.multiply(rotateToPointZero, modelView );
-    let matAccum1 = m4.multiply(translateToPointZero, matAccum0 );
-        
-    /* Multiply the projection matrix times the modelview matrix to give the
-       combined transformation matrix, and send that to the shader program. */
-    let modelViewProjection = m4.multiply(projection, matAccum1 );
-
-    gl.uniformMatrix4fv(shProgram.iModelViewProjectionMatrix, false, modelViewProjection );
-    
-    /* Draw the six faces of a cube, with different colors. */
-    gl.uniform4fv(shProgram.iColor, [1,1,0,1] );
-
-    surface.Draw();
+/* Position of the light source in the coordinate system of the surface:
+ * a circle around the z axis of the knot. */
+function getLightPosition() {
+    return [
+        LIGHT_ORBIT_RADIUS * Math.cos(lightAngle),
+        LIGHT_ORBIT_RADIUS * Math.sin(lightAngle),
+        a + LIGHT_ORBIT_HEIGHT
+    ];
 }
 
+
+/* Draws the illuminated surface and the light source marker. */
+function draw() {
+    gl.clearColor(0,0,0,1);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+
+    /* Set the values of the projection transformation */
+    let projection = m4.perspective(Math.PI/8, 1, 14, 32);
+
+    /* Get the view matrix from the SimpleRotator object.*/
+    let rotation = spaceball.getViewMatrix();
+
+    let rotateToPointZero = m4.axisRotation([0.707,0.707,0], 0.7);
+    let translateToPointZero = m4.translation(0,0,-23);
+    // The center of the knot is the point (0,0,a), move it to the origin
+    let centerSurface = m4.translation(0,0,-a);
+
+    let matAccum0 = m4.multiply(rotateToPointZero, m4.multiply(rotation, centerSurface) );
+    let modelView = m4.multiply(translateToPointZero, matAccum0 );
+    let modelViewProjection = m4.multiply(projection, modelView );
+
+    /* Normals are transformed by the inverse transposed modelview matrix */
+    let normalMatrix = m4.transpose(m4.inverse(modelView));
+
+    /* The shader works in view space, so the light source goes there too */
+    let lightPosition = m4.transformPoint(modelView, getLightPosition());
+
+    shProgram.Use();
+    gl.uniformMatrix4fv(shProgram.iModelViewMatrix, false, modelView );
+    gl.uniformMatrix4fv(shProgram.iModelViewProjectionMatrix, false, modelViewProjection );
+    gl.uniformMatrix4fv(shProgram.iNormalMatrix, false, normalMatrix );
+    gl.uniform3fv(shProgram.iLightPosition, lightPosition );
+    gl.uniform4fv(shProgram.iColor, [1,0.75,0.1,1] );
+
+    surface.Draw();
+
+    /* The marker is a single point, its vertex is a constant attribute (no buffer needed) */
+    lightProgram.Use();
+    gl.uniformMatrix4fv(lightProgram.iProjectionMatrix, false, projection );
+    gl.disableVertexAttribArray(lightProgram.iAttribVertex);
+    gl.vertexAttrib3fv(lightProgram.iAttribVertex, lightPosition );
+    gl.drawArrays(gl.POINTS, 0, 1);
+}
+
+
+/* Moves the light source and redraws the scene, called by the browser for every frame.
+ * time - milliseconds since the page was opened */
+function animate(time) {
+    lightAngle = LIGHT_SPEED * time / 1000;
+    draw();
+    requestAnimationFrame(animate);
+}
+
+
+/* Rebuilds the surface with the granularity set by the sliders */
+function updateSurface() {
+    const uSteps = parseInt(document.getElementById("uSteps").value);
+    const vSteps = parseInt(document.getElementById("vSteps").value);
+
+    let data = {};
+    CreateSurfaceData(data, uSteps, vSteps);
+    surface.BufferData(data.verticesF32, data.normalsF32, data.indicesU16);
+
+    document.getElementById("uStepsValue").textContent = uSteps;
+    document.getElementById("vStepsValue").textContent = vSteps;
+}
 
 
 /* Initialize the WebGL context. Called from init() */
@@ -67,15 +123,21 @@ function initGL() {
     shProgram.Use();
 
     shProgram.iAttribVertex              = gl.getAttribLocation(prog, "vertex");
+    shProgram.iAttribNormal              = gl.getAttribLocation(prog, "normal");
+    shProgram.iModelViewMatrix           = gl.getUniformLocation(prog, "ModelViewMatrix");
     shProgram.iModelViewProjectionMatrix = gl.getUniformLocation(prog, "ModelViewProjectionMatrix");
+    shProgram.iNormalMatrix              = gl.getUniformLocation(prog, "NormalMatrix");
+    shProgram.iLightPosition             = gl.getUniformLocation(prog, "lightPosition");
     shProgram.iColor                     = gl.getUniformLocation(prog, "color");
 
-    let data = {};
-    
-    CreateSurfaceData(data)
+    let lightProg = createProgram( gl, lightVertexShaderSource, lightFragmentShaderSource );
 
-    surface = new Model('Surface');
-    surface.BufferData(data.verticesF32, data.indicesU16);
+    lightProgram = new ShaderProgram('Light', lightProg);
+    lightProgram.iAttribVertex           = gl.getAttribLocation(lightProg, "vertex");
+    lightProgram.iProjectionMatrix       = gl.getUniformLocation(lightProg, "ProjectionMatrix");
+
+    surface = new Model('Clover Knot');
+    updateSurface();
 
     gl.enable(gl.DEPTH_TEST);
 }
@@ -141,5 +203,8 @@ function init() {
 
     spaceball = new TrackballRotator(canvas, draw, 0);
 
-    draw();
+    document.getElementById("uSteps").addEventListener("input", updateSurface);
+    document.getElementById("vSteps").addEventListener("input", updateSurface);
+
+    requestAnimationFrame(animate);
 }
