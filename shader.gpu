@@ -1,23 +1,32 @@
-
-
 // Vertex shader
 const vertexShaderSource = `
 attribute vec3 vertex;
+attribute vec3 normal;
+attribute vec3 tangent;
 attribute vec2 tex;
-uniform mat4 ModelViewProjectionMatrix;
-uniform mat4 ModelViewMatrix;
 
+uniform mat4 ModelViewMatrix;
+uniform mat4 ModelViewProjectionMatrix;
+uniform mat4 NormalMatrix;
+
+// Interpolated along the triangle and passed to the fragment shader (view space)
+varying vec3 vPosition;
+varying vec3 vNormal;
+varying vec3 vTangent;
 varying vec2 vTexCoord;
 
 void main() {
-    
+    vPosition = (ModelViewMatrix * vec4(vertex, 1.0)).xyz;
+    vNormal   = (NormalMatrix * vec4(normal, 0.0)).xyz;
+    // The tangent lies on the surface, so it is transformed as the surface itself
+    vTangent  = (ModelViewMatrix * vec4(tangent, 0.0)).xyz;
     vTexCoord = tex;
 
-    gl_Position = ModelViewProjectionMatrix * vec4(vertex,1.0);
+    gl_Position = ModelViewProjectionMatrix * vec4(vertex, 1.0);
 }`;
 
 
-// Fragment shader
+// Fragment shader: Phong shading with the normal taken from the normal texture
 const fragmentShaderSource = `
 #ifdef GL_FRAGMENT_PRECISION_HIGH
    precision highp float;
@@ -25,12 +34,67 @@ const fragmentShaderSource = `
    precision mediump float;
 #endif
 
-uniform vec4 color;
-uniform sampler2D iTMU0;
-uniform sampler2D iTMU1;
+uniform sampler2D iTMU0;        // diffuse texture
+uniform sampler2D iTMU1;        // specular texture
+uniform sampler2D iTMU2;        // normal texture
+uniform vec3 lightPosition;     // view space
 
+varying vec3 vPosition;
+varying vec3 vNormal;
+varying vec3 vTangent;
 varying vec2 vTexCoord;
 
+const float ambientIntensity  = 0.3;
+const float diffuseIntensity  = 1.0;
+const float specularIntensity = 0.8;
+const float shininess         = 40.0;
+
 void main() {
-    gl_FragColor = /*color + */ texture2D(iTMU0, vTexCoord)*0.5 + texture2D(iTMU1, vTexCoord)*0.5;
+    // Gram-Schmidt orthogonalization, the priority is given to the tangent:
+    // T keeps its direction, N is corrected to be perpendicular to T
+    vec3 T = normalize(vTangent);
+    vec3 N = normalize(vNormal - dot(vNormal, T) * T);
+    vec3 B = cross(N, T);
+
+    // Unpack the normal from [0,1] to [-1,1] and move it from tangent space to view space
+    vec3 texNormal = texture2D(iTMU2, vTexCoord).rgb * 2.0 - 1.0;
+    vec3 normal = normalize(mat3(T, B, N) * texNormal);
+
+    vec3 L = normalize(lightPosition - vPosition);
+    vec3 V = vec3(0.0, 0.0, 1.0);   // direction towards the viewer (global viewer)
+    vec3 R = reflect(-L, normal);
+
+    float NdotL = dot(normal, L);
+
+    vec3 diffuseColor  = texture2D(iTMU0, vTexCoord).rgb;
+    vec3 specularColor = texture2D(iTMU1, vTexCoord).rgb;
+
+    vec3 ambient  = ambientIntensity * diffuseColor;
+    vec3 diffuse  = diffuseIntensity * max(NdotL, 0.0) * diffuseColor;
+    vec3 specular = vec3(0.0);
+    if (NdotL > 0.0) {
+        specular = specularIntensity * pow(max(dot(R, V), 0.0), shininess) * specularColor;
+    }
+
+    gl_FragColor = vec4(ambient + diffuse + specular, 1.0);
+}`;
+
+
+// Shaders of the light source marker: one point of a constant color
+const lightVertexShaderSource = `
+attribute vec3 vertex;
+uniform mat4 ProjectionMatrix;
+
+void main() {
+    gl_Position = ProjectionMatrix * vec4(vertex, 1.0);
+    gl_PointSize = 12.0;
+}`;
+
+const lightFragmentShaderSource = `
+precision mediump float;
+
+void main() {
+    // Cut a circle out of the square point
+    if (distance(gl_PointCoord, vec2(0.5)) > 0.5) discard;
+    gl_FragColor = vec4(1.0, 1.0, 1.0, 1.0);
 }`;
