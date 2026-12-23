@@ -5,6 +5,9 @@ attribute vec3 normal;
 attribute vec3 tangent;
 attribute vec2 tex;
 
+uniform vec2 pivot;
+uniform float textureScale;
+
 uniform mat4 ModelViewMatrix;
 uniform mat4 ModelViewProjectionMatrix;
 uniform mat4 NormalMatrix;
@@ -20,7 +23,7 @@ void main() {
     vNormal   = (NormalMatrix * vec4(normal, 0.0)).xyz;
     // The tangent lies on the surface, so it is transformed as the surface itself
     vTangent  = (ModelViewMatrix * vec4(tangent, 0.0)).xyz;
-    vTexCoord = tex;
+    vTexCoord = pivot + (tex - pivot) / textureScale;
 
     gl_Position = ModelViewProjectionMatrix * vec4(vertex, 1.0);
 }`;
@@ -80,21 +83,23 @@ void main() {
 }`;
 
 
-// Shaders of the light source marker: one point of a constant color
+// Point markers for the light and the scaling center
 const lightVertexShaderSource = `
 attribute vec3 vertex;
 uniform mat4 ProjectionMatrix;
+uniform bool isPivot;
 
 void main() {
     gl_Position = ProjectionMatrix * vec4(vertex, 1.0);
-    gl_PointSize = 12.0;
+    gl_PointSize = isPivot ? 18.0 : 12.0;
 }`;
 
 const lightFragmentShaderSource = `
 precision mediump float;
+uniform bool isPivot;
 
 void main() {
-    // Cut a circle out of the square point
-    if (distance(gl_PointCoord, vec2(0.5)) > 0.5) discard;
-    gl_FragColor = vec4(1.0, 1.0, 1.0, 1.0);
+    float r = distance(gl_PointCoord, vec2(0.5));
+    if (r > 0.5 || (isPivot && r < 0.25)) discard;
+    gl_FragColor = isPivot ? vec4(1.0, 0.88, 0.0, 1.0) : vec4(1.0);
 }`;

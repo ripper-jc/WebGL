@@ -7,6 +7,46 @@ let lightProgram;               // A shader program that draws the light source 
 let spaceball;                  // A SimpleRotator object that lets the user rotate the view by mouse.
 let lightAngle = 0;             // Current position of the light source on its orbit, radians
 
+// Integer steps around the two closed parameter intervals.
+const U_TICKS = 200;
+const V_TICKS = 40;
+let uTick, vTick;
+let textureScale;
+let pivotPosition;
+
+function updatePivot() {
+    const u = U_MAX * uTick / U_TICKS;
+    const v = V_MAX * vTick / V_TICKS;
+    pivotPosition = SurfacePoint(u, v);
+    document.getElementById("pivot").textContent =
+        `(u = ${(u / Math.PI).toFixed(2)}π, v = ${(v / Math.PI).toFixed(2)}π)`;
+}
+
+function movePivot(event) {
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    switch (event.code) {
+        case "KeyA": uTick = (uTick + U_TICKS - 1) % U_TICKS; break;
+        case "KeyD": uTick = (uTick + 1) % U_TICKS; break;
+        case "KeyS": vTick = (vTick + V_TICKS - 1) % V_TICKS; break;
+        case "KeyW": vTick = (vTick + 1) % V_TICKS; break;
+        default: return;
+    }
+    updatePivot();
+}
+
+function updateScale() {
+    textureScale = Number(document.getElementById("scale").value);
+    document.getElementById("scaleValue").textContent = textureScale.toFixed(2) + "×";
+}
+
+function resetTexture() {
+    uTick = 25;
+    vTick = 30;
+    document.getElementById("scale").value = 1;
+    updatePivot();
+    updateScale();
+}
+
 const LIGHT_ORBIT_RADIUS = 3.8;
 const LIGHT_ORBIT_HEIGHT = 2.5; // Height of the orbit above the center of the surface
 const LIGHT_SPEED = 0.8;        // Radians per second
@@ -89,14 +129,25 @@ function draw() {
     gl.uniform1i(shProgram.iTMU1, 1);
     gl.uniform1i(shProgram.iTMU2, 2);
 
+    gl.uniform2f(shProgram.iPivot,
+        TEX_REPEAT_U * uTick / U_TICKS, TEX_REPEAT_V * vTick / V_TICKS);
+    gl.uniform1f(shProgram.iTextureScale, textureScale);
     surface.Draw();
 
     /* The marker is a single point, its vertex is a constant attribute (no buffer needed) */
     lightProgram.Use();
     gl.uniformMatrix4fv(lightProgram.iProjectionMatrix, false, projection );
     gl.disableVertexAttribArray(lightProgram.iAttribVertex);
+    gl.uniform1i(lightProgram.iIsPivot, 0);
     gl.vertexAttrib3fv(lightProgram.iAttribVertex, lightPosition );
     gl.drawArrays(gl.POINTS, 0, 1);
+
+    // Keep the pivot visible even when the knot turns away from the viewer.
+    gl.disable(gl.DEPTH_TEST);
+    gl.uniform1i(lightProgram.iIsPivot, 1);
+    gl.vertexAttrib3fv(lightProgram.iAttribVertex, m4.transformPoint(modelView, pivotPosition));
+    gl.drawArrays(gl.POINTS, 0, 1);
+    gl.enable(gl.DEPTH_TEST);
 }
 
 
@@ -142,9 +193,13 @@ function initGL() {
     shProgram.iTMU1                      = gl.getUniformLocation(prog, "iTMU1");
     shProgram.iTMU2                      = gl.getUniformLocation(prog, "iTMU2");
 
+    shProgram.iPivot = gl.getUniformLocation(prog, "pivot");
+    shProgram.iTextureScale = gl.getUniformLocation(prog, "textureScale");
+
     let lightProg = createProgram( gl, lightVertexShaderSource, lightFragmentShaderSource );
 
     lightProgram = new ShaderProgram('Light', lightProg);
+    lightProgram.iIsPivot = gl.getUniformLocation(lightProg, "isPivot");
     lightProgram.iAttribVertex           = gl.getAttribLocation(lightProg, "vertex");
     lightProgram.iProjectionMatrix       = gl.getUniformLocation(lightProg, "ProjectionMatrix");
 
@@ -216,6 +271,11 @@ function init() {
             "<p>Sorry, could not initialize the WebGL graphics context: " + e + "</p>";
         return;
     }
+
+    resetTexture();
+    document.addEventListener("keydown", movePivot);
+    document.getElementById("scale").addEventListener("input", updateScale);
+    document.getElementById("reset").addEventListener("click", resetTexture);
 
     spaceball = new TrackballRotator(canvas, draw, 0);
 

@@ -2,10 +2,25 @@
 <html><head><meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
 
 
-<title>Control Task</title>
+<title>CGW · Масштабування текстури</title>
 <style>
     body {
-        background-color: #EEEEEE;
+        background: #eff2f5;
+        color: #17283b;
+        font: 15px system-ui, sans-serif;
+        max-width: 600px;
+        margin: 20px auto;
+        padding: 0 12px;
+    }
+    h2 { margin: 0 0 8px; }
+    p { margin: 8px 0; }
+    canvas { display: block; width: 100%; height: auto; }
+    input { vertical-align: middle; accent-color: #126699; }
+    #controls { display: flex; flex-wrap: wrap; gap: 8px 16px; }
+    #controls input { width: 90px; }
+    #scale { width: 38%; }
+    button { float: right; padding: 3px 10px; }
+    #pivot { font-variant-numeric: tabular-nums;
     }
 </style>
 
@@ -19,18 +34,20 @@
 </head>
 <body onload="init()">
 
-<h2>Variant 7: "Clover Knot", diffuse, specular, normal textures</h2>
-
-<p id="message">Drag your mouse on the surface to rotate it.<br>
-(On a touch screen, you can use your finger.)</p>
-
+<h2>Вузол-трилисник · Варіант 7</h2>
+<p id="message">A / D — уздовж u, S / W — уздовж v. Перетягніть вузол для огляду.</p>
+<div id="controls">
+    <label>Сітка U <input type="range" id="uSteps" min="12" max="360" value="180">
+        <span id="uStepsValue"></span></label>
+    <label>Сітка V <input type="range" id="vSteps" min="3" max="64" value="32">
+        <span id="vStepsValue"></span></label>
+</div>
 <p>
-    <label>U granularity: <input type="range" id="uSteps" min="12" max="360" value="180"></label>
-    <span id="uStepsValue"></span><br>
-    <label>V granularity: <input type="range" id="vSteps" min="3" max="64" value="32"></label>
-    <span id="vStepsValue"></span>
+    <button id="reset">Скинути масштаб і центр</button>
+    <label>Масштаб <input type="range" id="scale" min="0.25" max="3" step="0.05" value="1"></label>
+    <span id="scaleValue"></span>
 </p>
-
+<p>Жовте кільце — центр масштабування <span id="pivot"></span></p>
 
 <div id="canvas-holder">
    <canvas width="600" height="600" id="webglcanvas" style="background-color:red"></canvas>
